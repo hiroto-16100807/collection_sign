@@ -239,7 +239,9 @@
       const card = cardTemplate.content.firstElementChild.cloneNode(true);
       card.dataset.done = String(done);
       card.dataset.key = item.key;
-      card.querySelector("img").src = done ? photoURL(item.key) : item.imagePath;
+      const image = card.querySelector("img");
+      if (done && item.key === activeItem?.key) image.loading = "eager";
+      image.src = done ? photoURL(item.key) : item.imagePath;
       card.querySelector(".card-status").textContent = done ? "✓ 完了" : "未達成";
       card.querySelector(".card-category").textContent = item.category;
       card.querySelector(".card-name").textContent = item.name;
@@ -248,6 +250,14 @@
     }
     cards.replaceChildren(fragment);
     cards.setAttribute("aria-busy", "false");
+  }
+
+  function setStateFilter(filter) {
+    stateFilter = filter;
+    for (const button of stateButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+    }
+    render();
   }
 
   function panel(name) {
@@ -277,6 +287,7 @@
     get("gallery-button").textContent = done ? "別の写真に変更" : "写真を選ぶ";
     setDialogError(db ? "" : "このブラウザでは写真の保存先を利用できません。");
     panel("menu");
+    dialog.returnValue = "";
     dialog.showModal();
     (db ? get("camera-button") : get("close-dialog")).focus();
   }
@@ -489,8 +500,9 @@
       await photoTransaction("readwrite", (store) => store.put(record));
       invalidatePhotoURL(key);
       photos.set(key, record);
-      render();
-      dialog.close();
+      if (stateFilter === "todo") setStateFilter("all");
+      else render();
+      dialog.close("saved");
     } catch {
       setDialogError("写真を保存できませんでした。端末の空き容量とブラウザの保存設定を確認してください。");
     } finally {
@@ -528,6 +540,7 @@
     get("registered-image").removeAttribute("src");
     const card = [...cards.children].find((button) => button.dataset.key === key);
     (card ?? get("collection-heading")).focus({ preventScroll: true });
+    if (dialog.returnValue === "saved") card?.scrollIntoView({ block: "nearest" });
   });
   for (const [id, input] of [["camera-button", cameraInput], ["gallery-button", galleryInput]]) {
     get(id).addEventListener("click", () => {
@@ -555,11 +568,7 @@
 
   categoryFilter.addEventListener("change", render);
   for (const button of stateButtons) {
-    button.addEventListener("click", () => {
-      stateFilter = button.dataset.filter;
-      for (const option of stateButtons) option.setAttribute("aria-pressed", String(option === button));
-      render();
-    });
+    button.addEventListener("click", () => setStateFilter(button.dataset.filter));
   }
   get("import-button").addEventListener("click", () => {
     csvInput.value = "";

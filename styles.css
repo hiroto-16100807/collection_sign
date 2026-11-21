@@ -217,6 +217,7 @@ select {
 .card:active { transform: scale(.985); }
 .card-media {
   position: relative;
+  overflow: hidden;
   width: 100%;
   height: 127px;
   display: grid;
@@ -227,6 +228,7 @@ select {
 .card-media img { width: 120px; height: 88px; margin-top: 11px; object-fit: contain; mix-blend-mode: multiply; }
 .card-status {
   position: absolute;
+  z-index: 1;
   top: 8px;
   right: 8px;
   padding: 3px 7px;
@@ -238,7 +240,16 @@ select {
 }
 .card[data-done="true"] { background: #edf7ed; border-color: #a9cbb0; }
 .card[data-done="true"] .card-media { background: #dfefe0; border-color: #c8e0cc; }
-.card[data-done="true"] .card-media img { width: auto; height: 82%; aspect-ratio: 1; margin: 0; border-radius: 9px; object-fit: contain; mix-blend-mode: normal; }
+.card[data-done="true"] .card-media img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 7px;
+  object-fit: contain;
+  mix-blend-mode: normal;
+}
 .card[data-done="true"] .card-status { background: #245d41; color: #fff; }
 .card-copy { display: grid; padding: 10px 12px 13px; gap: 2px; }
 .card-category { color: #55655c; font-size: .75rem; font-weight: 650; }
