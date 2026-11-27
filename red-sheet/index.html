@@ -109,6 +109,35 @@
   .slider { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 3em; gap: .4rem; align-items: center; font-size: .875rem; }
   .slider input { width: 100%; min-height: 32px; margin: 0; }
   output { text-align: end; font-variant-numeric: tabular-nums; }
+  .filter-color { grid-template-columns: 7em minmax(0, 1fr) 1.6em; }
+  #filter-hue {
+    appearance: none;
+    background: linear-gradient(90deg, #ff5a91, #ff605e, #ff8552) center / 100% 9px no-repeat;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  #filter-hue::-webkit-slider-thumb {
+    appearance: none;
+    width: 24px;
+    height: 24px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--filter-preview);
+  }
+  #filter-hue::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: var(--filter-preview);
+  }
+  #filter-hue:disabled { opacity: .55; }
+  #filter-preview {
+    width: 22px;
+    height: 22px;
+    border: 1px solid #ffffff73;
+    border-radius: 50%;
+  }
 </style>
 </head>
 <body>
@@ -143,9 +172,9 @@
       <details>
         <summary>表示調整</summary>
         <div class="settings">
-          <label class="slider">消去強度
-            <input id="strength" type="range" min="0" max="100" value="65">
-            <output id="strength-value" for="strength">65%</output>
+          <label class="slider filter-color">フィルターの色
+            <input id="filter-hue" type="range" min="-100" max="100" value="0">
+            <span id="filter-preview" aria-hidden="true"></span>
           </label>
           <label class="slider">ズーム
             <input id="zoom" type="range" min="1" max="3" step=".1" value="1">
@@ -180,7 +209,10 @@
   let maxPixels = 850000;
   let renderCost = 0;
 
-  const strength = byId('strength');
+  const filterHue = byId('filter-hue');
+  const filterPalette = new Uint32Array(256);
+  const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+  let paletteHue = null;
   const zoom = byId('zoom');
   const height = byId('height');
   const camera = byId('camera');
@@ -202,11 +234,11 @@
     freeze.textContent = frozen ? '再開' : 'フリーズ';
     freeze.dataset.frozen = String(frozen);
     byId('status').textContent = frozen ? 'フリーズ中' : 'ライブ映像';
-    strength.disabled = !effect;
+    filterHue.disabled = !effect;
+    updateFilterPalette();
     height.disabled = !effect || !answerWindow;
     guide.hidden = height.disabled;
     guide.style.top = windowBoundary() + 'px';
-    byId('strength-value').value = strength.value + '%';
     byId('zoom-value').value = Number(zoom.value).toFixed(1) + '×';
     byId('height-value').value = height.value + '%';
     dirty = true;
@@ -219,36 +251,48 @@
     return availableHeight * Number(height.value) / 100;
   }
 
-  function coverInk(image, top, sensitivity) {
-    const { data, width, height: regionHeight } = image;
-    const threshold = 31 - sensitivity * .24;
-    const tileSize = Math.max(8, Math.round(width * .018));
-    const padding = Math.ceil(tileSize / 5);
-    context.fillStyle = '#b51e3c';
+  function updateFilterPalette() {
+    const hue = Number(filterHue.value);
+    if (hue === paletteHue) return;
+    paletteHue = hue;
+    const pink = Math.max(0, -hue) / 100;
+    const orange = Math.max(0, hue) / 100;
+    const green = Math.round(96 - 6 * pink + 37 * orange);
+    const blue = Math.round(94 + 51 * pink - 12 * orange);
+    const preview = 'rgb(255, ' + green + ', ' + blue + ')';
+    filterHue.style.setProperty('--filter-preview', preview);
+    byId('filter-preview').style.backgroundColor = preview;
+    const label = hue < 0 ? 'ピンク寄り ' + -hue + '%'
+      : hue > 0 ? 'オレンジ寄り ' + hue + '%' : '赤';
+    filterHue.setAttribute('aria-valuetext', label);
 
-    // 色が見つかった区画を余白ごと不透明に覆い、文字の輪郭を隠す。
-    for (let y = 0; y < regionHeight; y += tileSize) {
-      const bottom = Math.min(y + tileSize, regionHeight);
-      for (let x = 0; x < width; x += tileSize) {
-        const right = Math.min(x + tileSize, width);
-        let hits = 0;
-        for (let row = y; row < bottom && hits < 2; row++) {
-          let offset = (row * width + x) * 4;
-          const end = offset + (right - x) * 4;
-          for (; offset < end && hits < 2; offset += 4) {
-            const red = data[offset];
-            const green = data[offset + 1];
-            const blue = data[offset + 2];
-            const redness = red - (green * .65 + blue * .35);
-            if (redness > threshold && blue <= red + 8 && green <= red + 9) hits++;
-          }
-        }
-        if (hits < 2) continue;
+    for (let value = 0; value < filterPalette.length; value++) {
+      // 赤インクと紙の明るい成分を近づけ、黒文字の暗部を保つ。
+      const light = Math.pow(Math.min(1, value / 192), 1.2);
+      const r = Math.round(255 * light);
+      const g = Math.round(green * light);
+      const b = Math.round(blue * light);
+      filterPalette[value] = 0xff000000 | (b << 16) | (g << 8) | r;
+    }
+  }
 
-        const left = Math.max(0, x - padding);
-        const upper = Math.max(0, y - padding);
-        const lower = Math.min(regionHeight, bottom + padding);
-        context.fillRect(left, top + upper, Math.min(width, right + padding) - left, lower - upper);
+  function applyRedFilter(image) {
+    const data = image.data;
+    const secondaryWeight = Math.abs(paletteHue) * .001;
+    const secondaryChannel = paletteHue > 0 ? 1 : 2;
+    const redWeight = 1 - secondaryWeight;
+    const pixels = littleEndian ? new Uint32Array(data.buffer, data.byteOffset, data.length / 4) : null;
+
+    // 同じ透過特性をフィルター領域全体に適用する。
+    for (let offset = 0; offset < data.length; offset += 4) {
+      const value = Math.round(data[offset] * redWeight + data[offset + secondaryChannel] * secondaryWeight);
+      const color = filterPalette[value];
+      if (pixels) {
+        pixels[offset / 4] = color;
+      } else {
+        data[offset] = color & 255;
+        data[offset + 1] = (color >>> 8) & 255;
+        data[offset + 2] = (color >>> 16) & 255;
       }
     }
   }
@@ -279,7 +323,8 @@
       const boundary = answerWindow ? Math.round(canvasHeight * windowBoundary() / boxHeight) : 0;
       if (boundary < canvasHeight) {
         const image = context.getImageData(0, boundary, width, canvasHeight - boundary);
-        coverInk(image, boundary, Number(strength.value));
+        applyRedFilter(image);
+        context.putImageData(image, 0, boundary);
       }
     }
     return true;
@@ -432,7 +477,7 @@
     refresh();
   });
 
-  for (const input of [strength, zoom, height]) input.addEventListener('input', refresh);
+  for (const input of [filterHue, zoom, height]) input.addEventListener('input', refresh);
 
   torch.addEventListener('click', async () => {
     const currentStream = stream;
