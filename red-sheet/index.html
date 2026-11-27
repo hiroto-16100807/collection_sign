@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151316">
+<meta name="description" content="スマートフォンのカメラで赤い文字を隠せる学習用の赤シート。映像は端末内で処理します。">
+<link rel="icon" href="data:,">
+<title>赤シート</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: #151316;
+    color: #fff5f5;
+    accent-color: #ff6475;
+    --accent: #ff6375;
+    --muted: #cfc0c5;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; }
+  button, input { font: inherit; }
+  button {
+    cursor: pointer;
+    min-height: 44px;
+    border: 1px solid #ffffff29;
+    border-radius: 13px;
+    color: inherit;
+    background: #30282e;
+    padding: .45rem .7rem;
+  }
+  button[aria-pressed="true"] {
+    color: #ffdce1;
+    background: #572632;
+    border-color: #ff748679;
+  }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid #ff9ba8; outline-offset: 3px; }
+  #camera, #view { position: fixed; inset: 0; width: 100%; height: 100%; }
+  video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .welcome {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    background: radial-gradient(ellipse at 50% 30%, #42232d 0, #21191e 48%, #151316 80%);
+  }
+  .intro {
+    width: min(100%, 420px);
+    padding: clamp(24px, 7vw, 40px);
+    border: 1px solid #ffffff20;
+    border-radius: 30px;
+    background: #211a20;
+    box-shadow: 0 22px 65px #0c070c75;
+  }
+  .sheet-icon {
+    display: grid;
+    place-content: center;
+    width: 54px;
+    height: 54px;
+    border: 1px solid #ff839463;
+    border-radius: 16px;
+    background: #522632;
+    margin-bottom: 20px;
+  }
+  .sheet-icon::before {
+    content: "";
+    width: 27px;
+    height: 21px;
+    border: 2px solid #ff9ba9;
+    border-radius: 4px;
+    background: linear-gradient(#0000 35%, #ff8293 35% 45%, #ff64754a 45%);
+  }
+  h1 { margin: 0; font-size: clamp(2.25rem, 11vw, 3.5rem); letter-spacing: .03em; }
+  .summary { line-height: 1.75; margin: 10px 0 24px; }
+  #start { width: 100%; min-height: 54px; color: #231017; background: var(--accent); font-weight: 750; }
+  .privacy { margin: 14px 0 0; color: var(--muted); font-size: .875rem; line-height: 1.65; }
+  .message { color: #ffb4be; font-size: .875rem; line-height: 1.5; }
+  .message:empty { display: none; }
+  .top {
+    position: absolute;
+    inset: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto max(12px, env(safe-area-inset-left));
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .top button { pointer-events: auto; background: #1a151ce8; }
+  .chip {
+    display: inline-block;
+    padding: .3rem .65rem;
+    border-radius: 20px;
+    background: #1a151ce8;
+    color: #fff;
+    font-size: .875rem;
+    font-weight: 650;
+  }
+  #guide {
+    position: absolute;
+    left: 0;
+    right: 0;
+    border-top: 1px dashed #ffffffe0;
+    box-shadow: 0 -1px #1a111b66;
+    pointer-events: none;
+  }
+  #guide .chip { position: absolute; bottom: 6px; right: max(12px, env(safe-area-inset-right)); }
+  .controls {
+    position: absolute;
+    inset: auto max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    max-width: 540px;
+    max-height: 54%;
+    overflow: auto;
+    margin-inline: auto;
+    padding: 8px;
+    background: #1a151cf0;
+    border: 1px solid #ffffff2b;
+    border-radius: 19px;
+    box-shadow: 0 8px 30px #0007;
+  }
+  .buttons { display: flex; gap: 5px; }
+  .buttons button { flex: 1; padding-inline: .35rem; font-size: .875rem; }
+  details { margin-top: 4px; }
+  summary { min-height: 44px; padding: .65rem .6rem; cursor: pointer; font-size: .875rem; }
+  .settings { display: grid; gap: 8px; padding: 0 .45rem .45rem; }
+  .slider { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 3em; gap: .4rem; align-items: center; font-size: .875rem; }
+  .slider input { width: 100%; min-height: 32px; margin: 0; }
+  output { text-align: end; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <section class="welcome" id="welcome" aria-labelledby="title">
+    <div class="intro">
+      <div class="sheet-icon" aria-hidden="true"></div>
+      <h1 id="title">赤シート</h1>
+      <p class="summary">カメラをノートに向けるだけで、赤・オレンジ・ピンクの文字を隠せます。</p>
+      <button type="button" id="start">カメラを起動する</button>
+      <p class="privacy">映像は端末内で処理し、保存や送信は行いません。</p>
+      <p class="message" id="start-message" role="status"></p>
+    </div>
+  </section>
+
+  <section id="camera" aria-label="赤シートのカメラと操作" hidden>
+    <video id="video" autoplay playsinline muted aria-hidden="true"></video>
+    <canvas id="view" aria-label="カメラ映像"></canvas>
+    <div id="guide" aria-hidden="true"><span class="chip">答え合わせ窓</span></div>
+    <div class="top">
+      <span class="chip" id="status" role="status"></span>
+      <button type="button" id="stop">カメラ停止</button>
+    </div>
+    <div class="controls">
+      <div class="buttons">
+        <button type="button" id="effect" aria-pressed="true">赤シート</button>
+        <button type="button" id="freeze">フリーズ</button>
+        <button type="button" id="window" aria-pressed="true">答え合わせ</button>
+        <button type="button" id="torch" aria-pressed="false" hidden>ライト</button>
+      </div>
+      <details>
+        <summary>表示調整</summary>
+        <div class="settings">
+          <label class="slider">消去強度
+            <input id="strength" type="range" min="0" max="100" value="65">
+            <output id="strength-value" for="strength">65%</output>
+          </label>
+          <label class="slider">ズーム
+            <input id="zoom" type="range" min="1" max="3" step=".1" value="1">
+            <output id="zoom-value" for="zoom">1.0×</output>
+          </label>
+          <label class="slider">窓の高さ
+            <input id="height" type="range" min="12" max="45" value="25">
+            <output id="height-value" for="height">25%</output>
+          </label>
+        </div>
+      </details>
+      <p class="message" id="camera-message" role="status"></p>
+    </div>
+  </section>
+</main>
+<script>
+  'use strict';
+
+  const byId = (id) => document.getElementById(id);
+  const video = byId('video');
+  const view = byId('view');
+  const context = view.getContext('2d', { alpha: false, willReadFrequently: true });
+  const snapshot = document.createElement('canvas');
+  const snapshotContext = snapshot.getContext('2d', { alpha: false });
+  const endianProbe = new Uint32Array([0x01020304]);
+  const littleEndian = new Uint8Array(endianProbe.buffer)[0] === 4;
+
+  let stream = null;
+  let cameraRequest = 0;
+  let frame = 0;
+  let lastDraw = -Infinity;
+  let lastVideoTime = -1;
+  let dirty = true;
+  let frozen = false;
+  let effect = true;
+  let answerWindow = true;
+  let torchOn = false;
+  let maxPixels = 850000;
+  let renderCost = 0;
+
+  const strength = byId('strength');
+  const zoom = byId('zoom');
+  const height = byId('height');
+  const camera = byId('camera');
+  const welcome = byId('welcome');
+  const start = byId('start');
+  const guide = byId('guide');
+  const torch = byId('torch');
+  const freeze = byId('freeze');
+
+  function setPressed(id, value) {
+    byId(id).setAttribute('aria-pressed', String(value));
+  }
+
+  function updateControls() {
+    setPressed('effect', effect);
+    setPressed('window', answerWindow);
+    setPressed('torch', torchOn);
+    freeze.textContent = frozen ? '再開' : 'フリーズ';
+    byId('status').textContent = frozen ? 'フリーズ中' : 'ライブ映像';
+    strength.disabled = !effect;
+    height.disabled = !effect || !answerWindow;
+    guide.hidden = height.disabled;
+    guide.style.top = height.value + '%';
+    byId('strength-value').value = strength.value + '%';
+    byId('zoom-value').value = Number(zoom.value).toFixed(1) + '×';
+    byId('height-value').value = height.value + '%';
+    dirty = true;
+  }
+
+  function eraseInk(image, sensitivity) {
+    const bytes = image.data;
+    const words = littleEndian ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4) : null;
+    const count = bytes.length / 4;
+    let totalR = 0;
+    let totalG = 0;
+    let totalB = 0;
+    let totalWeight = 0;
+
+    // 明るく彩度の低いピクセルを間引いて読み、紙の色を推定する。
+    for (let i = 0; i < count; i += 37) {
+      const offset = i * 4;
+      const red = bytes[offset];
+      const green = bytes[offset + 1];
+      const blue = bytes[offset + 2];
+      const lightness = Math.min(red, green, blue);
+      if (lightness < 70 || Math.max(red, green, blue) - lightness > 38) continue;
+      const weight = lightness * lightness * lightness;
+      totalR += red * weight;
+      totalG += green * weight;
+      totalB += blue * weight;
+      totalWeight += weight;
+    }
+
+    const paperR = totalWeight ? totalR / totalWeight : 238;
+    const paperG = totalWeight ? totalG / totalWeight : 238;
+    const paperB = totalWeight ? totalB / totalWeight : 238;
+    const paperCast = Math.max(0, paperR - (paperG * .65 + paperB * .35));
+    const threshold = 22 - sensitivity * .18 + paperCast;
+    const ramp = 28 - sensitivity * .2;
+
+    for (let i = 0; i < count; i++) {
+      const offset = i * 4;
+      const pixel = words ? words[i] : 0;
+      const red = words ? pixel & 255 : bytes[offset];
+      const green = words ? (pixel >>> 8) & 255 : bytes[offset + 1];
+      const blue = words ? (pixel >>> 16) & 255 : bytes[offset + 2];
+      // ピンクは青も高いため、緑との差を重くする。橙は青との差も使う。
+      const dominance = red - (green * .65 + blue * .35);
+      if (dominance <= threshold || blue > red + 8 || green > red + 9) continue;
+      const amount = Math.min(1, (dominance - threshold) / ramp);
+      const r = Math.round(red + (paperR - red) * amount);
+      const g = Math.round(green + (paperG - green) * amount);
+      const b = Math.round(blue + (paperB - blue) * amount);
+      if (words) {
+        words[i] = (pixel & 0xff000000) | (b << 16) | (g << 8) | r;
+      } else {
+        bytes[offset] = r;
+        bytes[offset + 1] = g;
+        bytes[offset + 2] = b;
+      }
+    }
+  }
+
+  function draw() {
+    const source = frozen ? snapshot : video;
+    const sourceWidth = frozen ? snapshot.width : video.videoWidth;
+    const sourceHeight = frozen ? snapshot.height : video.videoHeight;
+    if (!sourceWidth || !sourceHeight || (!frozen && video.readyState < 2)) return false;
+
+    const boxWidth = view.clientWidth;
+    const boxHeight = view.clientHeight;
+    if (!boxWidth || !boxHeight) return false;
+
+    const fit = Math.max(boxWidth / sourceWidth, boxHeight / sourceHeight);
+    const density = Math.min(window.devicePixelRatio || 1, 2, 1 / fit,
+      Math.sqrt(maxPixels / (boxWidth * boxHeight)));
+    const width = Math.max(1, Math.round(boxWidth * density));
+    const canvasHeight = Math.max(1, Math.round(boxHeight * density));
+    if (view.width !== width) view.width = width;
+    if (view.height !== canvasHeight) view.height = canvasHeight;
+
+    const cropWidth = boxWidth / fit / Number(zoom.value);
+    const cropHeight = boxHeight / fit / Number(zoom.value);
+    context.drawImage(source, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2,
+      cropWidth, cropHeight, 0, 0, width, canvasHeight);
+    if (effect) {
+      const boundary = answerWindow ? Math.round(canvasHeight * Number(height.value) / 100) : 0;
+      if (boundary < canvasHeight) {
+        const image = context.getImageData(0, boundary, width, canvasHeight - boundary);
+        eraseInk(image, Number(strength.value));
+        context.putImageData(image, 0, boundary);
+      }
+    }
+    return true;
+  }
+
+  function render(now) {
+    frame = 0;
+    if (!stream) return;
+    const newFrame = !frozen && video.currentTime !== lastVideoTime && now - lastDraw >= 30;
+    if (dirty || newFrame) {
+      const began = performance.now();
+      if (draw()) {
+        dirty = false;
+        lastDraw = now;
+        lastVideoTime = video.currentTime;
+        if (!frozen && effect) {
+          renderCost = renderCost * .88 + (performance.now() - began) * .12;
+          if (renderCost > 24 && maxPixels > 300000) {
+            maxPixels = Math.max(300000, Math.round(maxPixels * .78));
+            renderCost = 0;
+          }
+        }
+      }
+    }
+    if (!frozen || dirty) schedule();
+  }
+
+  function schedule() {
+    if (stream && !frame) frame = requestAnimationFrame(render);
+  }
+
+  function refresh() {
+    updateControls();
+    schedule();
+  }
+
+  function releaseSnapshot() {
+    snapshot.width = 0;
+    snapshot.height = 0;
+  }
+
+  function stopCamera(message = '') {
+    cameraRequest++;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (stream) stream.getTracks().forEach((track) => track.stop());
+    stream = null;
+    video.pause();
+    video.srcObject = null;
+    frozen = false;
+    torchOn = false;
+    torch.hidden = true;
+    releaseSnapshot();
+    view.width = view.height = 1;
+    camera.hidden = true;
+    welcome.hidden = false;
+    start.disabled = false;
+    start.textContent = 'カメラを起動する';
+    byId('start-message').textContent = message;
+  }
+
+  async function requestRearCamera() {
+    const media = navigator.mediaDevices;
+    const ideal = { width: { ideal: 1600 }, height: { ideal: 1200 }, frameRate: { ideal: 30, max: 30 } };
+    try {
+      return await media.getUserMedia({ video: { ...ideal, facingMode: { exact: 'environment' } }, audio: false });
+    } catch (error) {
+      if (!['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError'].includes(error.name)) throw error;
+      return media.getUserMedia({ video: { ...ideal, facingMode: 'environment' }, audio: false });
+    }
+  }
+
+  start.addEventListener('click', async () => {
+    const message = byId('start-message');
+    message.textContent = '';
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      message.textContent = 'カメラを利用できません。HTTPS のページを対応ブラウザで開いてください。';
+      return;
+    }
+    if (!context || !snapshotContext) {
+      message.textContent = 'このブラウザでは映像処理を利用できません。';
+      return;
+    }
+    const request = ++cameraRequest;
+    start.disabled = true;
+    start.textContent = 'カメラを起動中…';
+    try {
+      const acquired = await requestRearCamera();
+      if (request !== cameraRequest) {
+        acquired.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = acquired;
+      const track = acquired.getVideoTracks()[0];
+      track.addEventListener('ended', () => {
+        if (stream === acquired) stopCamera('カメラが停止しました。もう一度起動してください。');
+      });
+      video.srcObject = acquired;
+      await video.play();
+      if (request !== cameraRequest) return;
+      torch.hidden = track.getCapabilities?.().torch !== true;
+      torch.disabled = false;
+      maxPixels = 850000;
+      renderCost = 0;
+      lastDraw = -Infinity;
+      lastVideoTime = -1;
+      byId('camera-message').textContent = '';
+      welcome.hidden = true;
+      camera.hidden = false;
+      refresh();
+      freeze.focus({ preventScroll: true });
+    } catch (error) {
+      if (request !== cameraRequest) return;
+      const messages = {
+        NotAllowedError: 'ブラウザのサイト設定でカメラを許可し、もう一度お試しください。',
+        NotFoundError: '利用できるカメラが見つかりませんでした。',
+        NotReadableError: 'カメラを使用中のアプリを閉じ、もう一度お試しください。'
+      };
+      stopCamera(messages[error.name] || 'カメラを起動できませんでした。もう一度お試しください。');
+    }
+  });
+
+  byId('stop').addEventListener('click', () => {
+    stopCamera();
+    start.focus();
+  });
+
+  byId('effect').addEventListener('click', () => {
+    effect = !effect;
+    refresh();
+  });
+
+  byId('window').addEventListener('click', () => {
+    answerWindow = !answerWindow;
+    if (answerWindow) effect = true;
+    refresh();
+  });
+
+  freeze.addEventListener('click', () => {
+    if (frozen) {
+      frozen = false;
+      releaseSnapshot();
+    } else {
+      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      snapshot.width = video.videoWidth;
+      snapshot.height = video.videoHeight;
+      snapshotContext.drawImage(video, 0, 0);
+      frozen = true;
+    }
+    refresh();
+  });
+
+  for (const input of [strength, zoom, height]) input.addEventListener('input', refresh);
+
+  torch.addEventListener('click', async () => {
+    const currentStream = stream;
+    const track = currentStream?.getVideoTracks()[0];
+    if (!track) return;
+    const next = !torchOn;
+    torch.disabled = true;
+    const message = byId('camera-message');
+    message.textContent = '';
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] });
+      if (stream !== currentStream) return;
+      const actual = track.getSettings?.().torch;
+      torchOn = typeof actual === 'boolean' ? actual : next;
+      setPressed('torch', torchOn);
+      if (torchOn !== next) message.textContent = 'ライトを切り替えられませんでした。';
+    } catch {
+      if (stream === currentStream) message.textContent = 'ライトを切り替えられませんでした。';
+    } finally {
+      if (stream === currentStream) torch.disabled = false;
+    }
+  });
+
+  window.addEventListener('resize', refresh);
+  window.addEventListener('pagehide', () => stopCamera());
+  updateControls();
+</script>
+</body>
+</html>
