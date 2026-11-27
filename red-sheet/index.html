@@ -15,7 +15,6 @@
     color: #fff5f5;
     accent-color: #ff6475;
     --accent: #ff6375;
-    --muted: #cfc0c5;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -55,28 +54,8 @@
     background: #211a20;
     box-shadow: 0 22px 65px #0c070c75;
   }
-  .sheet-icon {
-    display: grid;
-    place-content: center;
-    width: 54px;
-    height: 54px;
-    border: 1px solid #ff839463;
-    border-radius: 16px;
-    background: #522632;
-    margin-bottom: 20px;
-  }
-  .sheet-icon::before {
-    content: "";
-    width: 27px;
-    height: 21px;
-    border: 2px solid #ff9ba9;
-    border-radius: 4px;
-    background: linear-gradient(#0000 35%, #ff8293 35% 45%, #ff64754a 45%);
-  }
-  h1 { margin: 0; font-size: clamp(2.25rem, 11vw, 3.5rem); letter-spacing: .03em; }
-  .summary { line-height: 1.75; margin: 10px 0 24px; }
+  h1 { margin: 0 0 18px; font-size: clamp(2rem, 9vw, 2.75rem); }
   #start { width: 100%; min-height: 54px; color: #231017; background: var(--accent); font-weight: 750; }
-  .privacy { margin: 14px 0 0; color: var(--muted); font-size: .875rem; line-height: 1.65; }
   .message { color: #ffb4be; font-size: .875rem; line-height: 1.5; }
   .message:empty { display: none; }
   .top {
@@ -120,6 +99,8 @@
     border-radius: 19px;
     box-shadow: 0 8px 30px #0007;
   }
+  #freeze[data-frozen="true"] { background: #25844f; border-color: #76d998; color: #fff; }
+  .window-height { padding: 0 .4rem .35rem; }
   .buttons { display: flex; gap: 5px; }
   .buttons button { flex: 1; padding-inline: .35rem; font-size: .875rem; }
   details { margin-top: 4px; }
@@ -134,11 +115,8 @@
 <main>
   <section class="welcome" id="welcome" aria-labelledby="title">
     <div class="intro">
-      <div class="sheet-icon" aria-hidden="true"></div>
       <h1 id="title">赤シート</h1>
-      <p class="summary">カメラをノートに向けるだけで、赤・オレンジ・ピンクの文字を隠せます。</p>
       <button type="button" id="start">カメラを起動する</button>
-      <p class="privacy">映像は端末内で処理し、保存や送信は行いません。</p>
       <p class="message" id="start-message" role="status"></p>
     </div>
   </section>
@@ -151,7 +129,11 @@
       <span class="chip" id="status" role="status"></span>
       <button type="button" id="stop">カメラ停止</button>
     </div>
-    <div class="controls">
+    <div class="controls" id="controls">
+      <label class="slider window-height">窓の高さ
+        <input id="height" type="range" min="12" max="100" value="25">
+        <output id="height-value" for="height">25%</output>
+      </label>
       <div class="buttons">
         <button type="button" id="effect" aria-pressed="true">赤シート</button>
         <button type="button" id="freeze">フリーズ</button>
@@ -169,10 +151,6 @@
             <input id="zoom" type="range" min="1" max="3" step=".1" value="1">
             <output id="zoom-value" for="zoom">1.0×</output>
           </label>
-          <label class="slider">窓の高さ
-            <input id="height" type="range" min="12" max="45" value="25">
-            <output id="height-value" for="height">25%</output>
-          </label>
         </div>
       </details>
       <p class="message" id="camera-message" role="status"></p>
@@ -188,8 +166,6 @@
   const context = view.getContext('2d', { alpha: false, willReadFrequently: true });
   const snapshot = document.createElement('canvas');
   const snapshotContext = snapshot.getContext('2d', { alpha: false });
-  const endianProbe = new Uint32Array([0x01020304]);
-  const littleEndian = new Uint8Array(endianProbe.buffer)[0] === 4;
 
   let stream = null;
   let cameraRequest = 0;
@@ -211,6 +187,7 @@
   const welcome = byId('welcome');
   const start = byId('start');
   const guide = byId('guide');
+  const controls = byId('controls');
   const torch = byId('torch');
   const freeze = byId('freeze');
 
@@ -223,67 +200,55 @@
     setPressed('window', answerWindow);
     setPressed('torch', torchOn);
     freeze.textContent = frozen ? '再開' : 'フリーズ';
+    freeze.dataset.frozen = String(frozen);
     byId('status').textContent = frozen ? 'フリーズ中' : 'ライブ映像';
     strength.disabled = !effect;
     height.disabled = !effect || !answerWindow;
     guide.hidden = height.disabled;
-    guide.style.top = height.value + '%';
+    guide.style.top = windowBoundary() + 'px';
     byId('strength-value').value = strength.value + '%';
     byId('zoom-value').value = Number(zoom.value).toFixed(1) + '×';
     byId('height-value').value = height.value + '%';
     dirty = true;
   }
 
-  function eraseInk(image, sensitivity) {
-    const bytes = image.data;
-    const words = littleEndian ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4) : null;
-    const count = bytes.length / 4;
-    let totalR = 0;
-    let totalG = 0;
-    let totalB = 0;
-    let totalWeight = 0;
+  function windowBoundary() {
+    const cameraTop = camera.getBoundingClientRect().top;
+    const controlsTop = controls.getBoundingClientRect().top - cameraTop;
+    const availableHeight = Math.max(0, controlsTop - 6);
+    return availableHeight * Number(height.value) / 100;
+  }
 
-    // 明るく彩度の低いピクセルを間引いて読み、紙の色を推定する。
-    for (let i = 0; i < count; i += 37) {
-      const offset = i * 4;
-      const red = bytes[offset];
-      const green = bytes[offset + 1];
-      const blue = bytes[offset + 2];
-      const lightness = Math.min(red, green, blue);
-      if (lightness < 70 || Math.max(red, green, blue) - lightness > 38) continue;
-      const weight = lightness * lightness * lightness;
-      totalR += red * weight;
-      totalG += green * weight;
-      totalB += blue * weight;
-      totalWeight += weight;
-    }
+  function coverInk(image, top, sensitivity) {
+    const { data, width, height: regionHeight } = image;
+    const threshold = 31 - sensitivity * .24;
+    const tileSize = Math.max(8, Math.round(width * .018));
+    const padding = Math.ceil(tileSize / 5);
+    context.fillStyle = '#b51e3c';
 
-    const paperR = totalWeight ? totalR / totalWeight : 238;
-    const paperG = totalWeight ? totalG / totalWeight : 238;
-    const paperB = totalWeight ? totalB / totalWeight : 238;
-    const paperCast = Math.max(0, paperR - (paperG * .65 + paperB * .35));
-    const threshold = 22 - sensitivity * .18 + paperCast;
-    const ramp = 28 - sensitivity * .2;
+    // 色が見つかった区画を余白ごと不透明に覆い、文字の輪郭を隠す。
+    for (let y = 0; y < regionHeight; y += tileSize) {
+      const bottom = Math.min(y + tileSize, regionHeight);
+      for (let x = 0; x < width; x += tileSize) {
+        const right = Math.min(x + tileSize, width);
+        let hits = 0;
+        for (let row = y; row < bottom && hits < 2; row++) {
+          let offset = (row * width + x) * 4;
+          const end = offset + (right - x) * 4;
+          for (; offset < end && hits < 2; offset += 4) {
+            const red = data[offset];
+            const green = data[offset + 1];
+            const blue = data[offset + 2];
+            const redness = red - (green * .65 + blue * .35);
+            if (redness > threshold && blue <= red + 8 && green <= red + 9) hits++;
+          }
+        }
+        if (hits < 2) continue;
 
-    for (let i = 0; i < count; i++) {
-      const offset = i * 4;
-      const pixel = words ? words[i] : 0;
-      const red = words ? pixel & 255 : bytes[offset];
-      const green = words ? (pixel >>> 8) & 255 : bytes[offset + 1];
-      const blue = words ? (pixel >>> 16) & 255 : bytes[offset + 2];
-      // ピンクは青も高いため、緑との差を重くする。橙は青との差も使う。
-      const dominance = red - (green * .65 + blue * .35);
-      if (dominance <= threshold || blue > red + 8 || green > red + 9) continue;
-      const amount = Math.min(1, (dominance - threshold) / ramp);
-      const r = Math.round(red + (paperR - red) * amount);
-      const g = Math.round(green + (paperG - green) * amount);
-      const b = Math.round(blue + (paperB - blue) * amount);
-      if (words) {
-        words[i] = (pixel & 0xff000000) | (b << 16) | (g << 8) | r;
-      } else {
-        bytes[offset] = r;
-        bytes[offset + 1] = g;
-        bytes[offset + 2] = b;
+        const left = Math.max(0, x - padding);
+        const upper = Math.max(0, y - padding);
+        const lower = Math.min(regionHeight, bottom + padding);
+        context.fillRect(left, top + upper, Math.min(width, right + padding) - left, lower - upper);
       }
     }
   }
@@ -310,12 +275,11 @@
     const cropHeight = boxHeight / fit / Number(zoom.value);
     context.drawImage(source, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2,
       cropWidth, cropHeight, 0, 0, width, canvasHeight);
-    if (effect) {
-      const boundary = answerWindow ? Math.round(canvasHeight * Number(height.value) / 100) : 0;
+    if (effect && !(answerWindow && Number(height.value) === 100)) {
+      const boundary = answerWindow ? Math.round(canvasHeight * windowBoundary() / boxHeight) : 0;
       if (boundary < canvasHeight) {
         const image = context.getImageData(0, boundary, width, canvasHeight - boundary);
-        eraseInk(image, Number(strength.value));
-        context.putImageData(image, 0, boundary);
+        coverInk(image, boundary, Number(strength.value));
       }
     }
     return true;
@@ -492,6 +456,7 @@
     }
   });
 
+  if (typeof ResizeObserver === 'function') new ResizeObserver(refresh).observe(controls);
   window.addEventListener('resize', refresh);
   window.addEventListener('pagehide', () => stopCamera());
   updateControls();
