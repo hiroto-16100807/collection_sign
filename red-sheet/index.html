@@ -119,7 +119,11 @@
   .slider input { width: 100%; min-height: 32px; margin: 0; }
   output { text-align: end; font-variant-numeric: tabular-nums; }
   .settings .slider { grid-template-columns: 8.2em minmax(0, 1fr) 2.5em; }
-  #reset-settings { justify-self: start; font-size: .875rem; }
+  #reset-settings {
+    justify-self: start;
+    font-size: .875rem;
+    border-color: #ff748679;
+  }
 </style>
 </head>
 <body>
@@ -154,6 +158,7 @@
       <details>
         <summary>表示調整</summary>
         <div class="settings">
+          <button type="button" id="reset-settings">初期設定に戻す</button>
           <label class="slider">赤文字の除去強度
             <input id="removal" type="range" min="0" max="100" value="100">
             <output id="removal-value" for="removal">100</output>
@@ -182,7 +187,6 @@
             <input id="pink" type="range" min="0" max="100" value="50">
             <output id="pink-value" for="pink">50</output>
           </label>
-          <button type="button" id="reset-settings">初期設定に戻す</button>
         </div>
       </details>
       <p class="message" id="camera-message" role="status"></p>
@@ -225,6 +229,8 @@
   let columnIndex = new Uint16Array(0);
   let columnMix = new Float32Array(0);
   let mappedWidth = 0;
+  let sourcePixels = new Uint8ClampedArray(0);
+  const paperSampleOffsets = [-3, 0, 3, 0, 0, -3, 0, 3, -7, 0, 7, 0, 0, -7, 0, 7];
   const height = byId('height');
   const camera = byId('camera');
   const welcome = byId('welcome');
@@ -365,6 +371,30 @@
     return lightTotal / count;
   }
 
+  function nearbyPaperLight(data, width, rows, x, y, localPaper, cast) {
+    let weightedLight = 0;
+    let totalWeight = 0;
+    for (let i = 0; i < paperSampleOffsets.length; i += 2) {
+      const sx = x + paperSampleOffsets[i];
+      const sy = y + paperSampleOffsets[i + 1];
+      if (sx < 0 || sx >= width || sy < 0 || sy >= rows) continue;
+
+      const offset = (sy * width + sx) * 4;
+      const r = data[offset];
+      const g = data[offset + 1];
+      const b = data[offset + 2];
+      if (r < .72 * localPaper || r > 1.14 * localPaper) continue;
+      const gb = .76 * g + .24 * b;
+      const chroma = r - gb - cast * (r / localPaper);
+      if (Math.abs(chroma) > 7 || Math.abs(g - b) > 30) continue;
+
+      const weight = i < 8 ? 2 : 1;
+      weightedLight += (.93 * r + .07 * gb) * weight;
+      totalWeight += weight;
+    }
+    return totalWeight > 0 ? weightedLight / totalWeight : localPaper - .07 * cast;
+  }
+
   function processFrame(image) {
     const { data, width, height: rows } = image;
     const tile = Math.max(28, Math.round(width / 13));
@@ -384,6 +414,10 @@
 
     const pixels = littleEndian ? new Uint32Array(data.buffer, data.byteOffset, data.length / 4) : null;
     const removal = settings.removal / 100;
+    if (removal > 0) {
+      if (sourcePixels.length < data.length) sourcePixels = new Uint8ClampedArray(data.length);
+      sourcePixels.set(data);
+    }
     const shadow = settings.shadows / 100;
     const basePaper = typicalPaper * (1 - shadow);
 
@@ -417,7 +451,12 @@
         const luminance = .93 * red + .07 * greenBlue;
         const paper = basePaper + localPaper * shadow;
         const normalized = luminance / paper;
-        const cleaned = normalized + Math.max(0, 1 - normalized) * confidence;
+        let cleaned = normalized;
+        if (confidence > 0) {
+          // 明るい紙を一律に塗ると影の中で文字が浮くため、近くの紙の明暗に合わせる。
+          const target = nearbyPaperLight(sourcePixels, width, rows, x, y, localPaper, cast) / paper;
+          cleaned += (target - normalized) * confidence;
+        }
         const color = tone[Math.min(1024, Math.round(cleaned * 1024))];
         if (pixels) {
           pixels[index] = color;
