@@ -67,14 +67,24 @@
     gap: 8px;
     pointer-events: none;
   }
-  .top button { pointer-events: auto; background: #1a151ce8; }
-  .chip {
+  #stop {
+    pointer-events: auto;
+    min-width: 44px;
+    min-height: 36px;
+    padding: .28rem .55rem;
+    border-radius: 10px;
+    background: #b42339;
+    color: #fff;
+    font-size: .8125rem;
+    font-weight: 700;
+  }
+  #status {
     display: inline-block;
-    padding: .3rem .65rem;
+    padding: .2rem .5rem;
     border-radius: 20px;
     background: #1a151ce8;
     color: #fff;
-    font-size: .875rem;
+    font-size: .8125rem;
     font-weight: 650;
   }
   #guide {
@@ -85,7 +95,6 @@
     box-shadow: 0 -1px #1a111b66;
     pointer-events: none;
   }
-  #guide .chip { position: absolute; bottom: 6px; right: max(12px, env(safe-area-inset-right)); }
   .controls {
     position: absolute;
     inset: auto max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
@@ -126,10 +135,10 @@
   <section id="camera" aria-label="赤シートのカメラと操作" hidden>
     <video id="video" autoplay playsinline muted aria-hidden="true"></video>
     <canvas id="view" aria-label="カメラ映像"></canvas>
-    <div id="guide" aria-hidden="true"><span class="chip">答え合わせ窓</span></div>
+    <div id="guide" aria-hidden="true"></div>
     <div class="top">
-      <span class="chip" id="status" role="status"></span>
-      <button type="button" id="stop">カメラ停止</button>
+      <span id="status" role="status"></span>
+      <button type="button" id="stop">終了</button>
     </div>
     <div class="controls" id="controls">
       <label class="slider window-height">窓の高さ
