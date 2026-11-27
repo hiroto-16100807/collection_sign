@@ -109,35 +109,8 @@
   .slider { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) 3em; gap: .4rem; align-items: center; font-size: .875rem; }
   .slider input { width: 100%; min-height: 32px; margin: 0; }
   output { text-align: end; font-variant-numeric: tabular-nums; }
-  .filter-color { grid-template-columns: 7em minmax(0, 1fr) 1.6em; }
-  #filter-hue {
-    appearance: none;
-    background: linear-gradient(90deg, #ff5a91, #ff605e, #ff8552) center / 100% 9px no-repeat;
-    border-radius: 8px;
-    cursor: pointer;
-  }
-  #filter-hue::-webkit-slider-thumb {
-    appearance: none;
-    width: 24px;
-    height: 24px;
-    border: 2px solid #fff;
-    border-radius: 50%;
-    background: var(--filter-preview);
-  }
-  #filter-hue::-moz-range-thumb {
-    width: 20px;
-    height: 20px;
-    border: 2px solid #fff;
-    border-radius: 50%;
-    background: var(--filter-preview);
-  }
-  #filter-hue:disabled { opacity: .55; }
-  #filter-preview {
-    width: 22px;
-    height: 22px;
-    border: 1px solid #ffffff73;
-    border-radius: 50%;
-  }
+  .settings .slider { grid-template-columns: 8.2em minmax(0, 1fr) 2.5em; }
+  #reset-settings { justify-self: start; font-size: .875rem; }
 </style>
 </head>
 <body>
@@ -172,14 +145,35 @@
       <details>
         <summary>表示調整</summary>
         <div class="settings">
-          <label class="slider filter-color">フィルターの色
-            <input id="filter-hue" type="range" min="-100" max="100" value="0">
-            <span id="filter-preview" aria-hidden="true"></span>
+          <label class="slider">赤文字の除去強度
+            <input id="removal" type="range" min="0" max="100" value="100">
+            <output id="removal-value" for="removal">100</output>
           </label>
-          <label class="slider">ズーム
-            <input id="zoom" type="range" min="1" max="3" step=".1" value="1">
-            <output id="zoom-value" for="zoom">1.0×</output>
+          <label class="slider">赤色の検出感度
+            <input id="sensitivity" type="range" min="0" max="100" value="72">
+            <output id="sensitivity-value" for="sensitivity">72</output>
           </label>
+          <label class="slider">黒文字の濃さ
+            <input id="ink" type="range" min="0" max="100" value="52">
+            <output id="ink-value" for="ink">52</output>
+          </label>
+          <label class="slider">背景の明るさ
+            <input id="brightness" type="range" min="0" max="100" value="72">
+            <output id="brightness-value" for="brightness">72</output>
+          </label>
+          <label class="slider">コントラスト
+            <input id="contrast" type="range" min="0" max="100" value="55">
+            <output id="contrast-value" for="contrast">55</output>
+          </label>
+          <label class="slider">影の補正強度
+            <input id="shadows" type="range" min="0" max="100" value="85">
+            <output id="shadows-value" for="shadows">85</output>
+          </label>
+          <label class="slider">背景のピンクの濃さ
+            <input id="pink" type="range" min="0" max="100" value="50">
+            <output id="pink-value" for="pink">50</output>
+          </label>
+          <button type="button" id="reset-settings">初期設定に戻す</button>
         </div>
       </details>
       <p class="message" id="camera-message" role="status"></p>
@@ -206,14 +200,22 @@
   let effect = true;
   let answerWindow = true;
   let torchOn = false;
-  let maxPixels = 850000;
+  let maxPixels = 600000;
   let renderCost = 0;
 
-  const filterHue = byId('filter-hue');
-  const filterPalette = new Uint32Array(256);
+  const defaults = Object.freeze({ removal: 100, sensitivity: 72, ink: 52, brightness: 72, contrast: 55, shadows: 85, pink: 50 });
+  const settingsKey = 'red-sheet-display-v1';
+  const settings = { ...defaults };
+  const settingsInputs = Object.keys(defaults).map((key) => byId(key));
+  const tone = new Uint32Array(1025);
+  const inkConfidence = new Float32Array(256);
   const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
-  let paletteHue = null;
-  const zoom = byId('zoom');
+  const histogram = new Uint16Array(32);
+  let paperGrid = new Float32Array(0);
+  let castGrid = new Float32Array(0);
+  let columnIndex = new Uint16Array(0);
+  let columnMix = new Float32Array(0);
+  let mappedWidth = 0;
   const height = byId('height');
   const camera = byId('camera');
   const welcome = byId('welcome');
@@ -234,12 +236,9 @@
     freeze.textContent = frozen ? '再開' : 'フリーズ';
     freeze.dataset.frozen = String(frozen);
     byId('status').textContent = frozen ? 'フリーズ中' : 'ライブ映像';
-    filterHue.disabled = !effect;
-    updateFilterPalette();
     height.disabled = !effect || !answerWindow;
     guide.hidden = height.disabled;
     guide.style.top = windowBoundary() + 'px';
-    byId('zoom-value').value = Number(zoom.value).toFixed(1) + '×';
     byId('height-value').value = height.value + '%';
     dirty = true;
   }
@@ -251,48 +250,173 @@
     return availableHeight * Number(height.value) / 100;
   }
 
-  function updateFilterPalette() {
-    const hue = Number(filterHue.value);
-    if (hue === paletteHue) return;
-    paletteHue = hue;
-    const pink = Math.max(0, -hue) / 100;
-    const orange = Math.max(0, hue) / 100;
-    const green = Math.round(96 - 6 * pink + 37 * orange);
-    const blue = Math.round(94 + 51 * pink - 12 * orange);
-    const preview = 'rgb(255, ' + green + ', ' + blue + ')';
-    filterHue.style.setProperty('--filter-preview', preview);
-    byId('filter-preview').style.backgroundColor = preview;
-    const label = hue < 0 ? 'ピンク寄り ' + -hue + '%'
-      : hue > 0 ? 'オレンジ寄り ' + hue + '%' : '赤';
-    filterHue.setAttribute('aria-valuetext', label);
-
-    for (let value = 0; value < filterPalette.length; value++) {
-      // 赤インクと紙の明るい成分を近づけ、黒文字の暗部を保つ。
-      const light = Math.pow(Math.min(1, value / 192), 1.2);
-      const r = Math.round(255 * light);
-      const g = Math.round(green * light);
-      const b = Math.round(blue * light);
-      filterPalette[value] = 0xff000000 | (b << 16) | (g << 8) | r;
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(settingsKey));
+      for (const input of settingsInputs) {
+        const value = saved?.[input.id];
+        if (Number.isFinite(value)) settings[input.id] = Math.round(Math.min(100, Math.max(0, value)));
+      }
+    } catch {
+      // ストレージが使えない場合も、現在のセッション内では調整できる。
     }
   }
 
-  function applyRedFilter(image) {
-    const data = image.data;
-    const secondaryWeight = Math.abs(paletteHue) * .001;
-    const secondaryChannel = paletteHue > 0 ? 1 : 2;
-    const redWeight = 1 - secondaryWeight;
-    const pixels = littleEndian ? new Uint32Array(data.buffer, data.byteOffset, data.length / 4) : null;
+  function applySettings(save = false) {
+    for (const input of settingsInputs) {
+      input.value = settings[input.id];
+      byId(input.id + '-value').value = input.value;
+    }
+    updateTone();
+    if (save) {
+      try {
+        localStorage.setItem(settingsKey, JSON.stringify(settings));
+      } catch {
+        // 保存できない環境でも画像処理を続ける。
+      }
+    }
+  }
 
-    // 同じ透過特性をフィルター領域全体に適用する。
-    for (let offset = 0; offset < data.length; offset += 4) {
-      const value = Math.round(data[offset] * redWeight + data[offset + secondaryChannel] * secondaryWeight);
-      const color = filterPalette[value];
-      if (pixels) {
-        pixels[offset / 4] = color;
-      } else {
-        data[offset] = color & 255;
-        data[offset + 1] = (color >>> 8) & 255;
-        data[offset + 2] = (color >>> 16) & 255;
+  function updateTone() {
+    const whitePoint = 1.08 - settings.brightness * .00135;
+    const blackPoint = .035 + settings.ink * .0025;
+    const curve = .78 + settings.contrast * .009;
+    const pink = Math.round(settings.pink * .46);
+    const backgroundRed = 239 + Math.round(settings.brightness * 16 / 72);
+    const lightRed = Math.min(255, backgroundRed);
+    const lightOther = lightRed - pink;
+
+    // 文字を除去した後の明暗を、文字色から紙色までの連続階調に変換する。
+    for (let i = 0; i < tone.length; i++) {
+      const level = Math.min(1, Math.max(0, (i / 1024 - blackPoint) / (whitePoint - blackPoint)));
+      const light = Math.pow(level, curve);
+      const r = Math.round(23 + (lightRed - 23) * light);
+      const gb = Math.round(19 + (lightOther - 19) * light);
+      tone[i] = 0xff000000 | (gb << 16) | (gb << 8) | r;
+    }
+
+    const threshold = 27 - settings.sensitivity * .28;
+    for (let i = 0; i < inkConfidence.length; i++) {
+      const t = Math.min(1, Math.max(0, (i - threshold) / 18));
+      inkConfidence[i] = t * t * (3 - 2 * t);
+    }
+  }
+
+  function estimatePaper(data, width, rows, tile, columns, bands) {
+    const count = columns * bands;
+    if (paperGrid.length < count) {
+      paperGrid = new Float32Array(count);
+      castGrid = new Float32Array(count);
+    }
+    let lightTotal = 0;
+    for (let row = 0; row < bands; row++) {
+      const top = row * tile;
+      const bottom = Math.min(rows, top + tile);
+      for (let col = 0; col < columns; col++) {
+        const left = col * tile;
+        const right = Math.min(width, left + tile);
+        histogram.fill(0);
+        let samples = 0;
+
+        for (let y = top; y < bottom; y += 4) {
+          for (let x = left; x < right; x += 4) {
+            const offset = (y * width + x) * 4;
+            histogram[data[offset] >> 3]++;
+            samples++;
+          }
+        }
+
+        // 上位約2割の境界を紙の明るさとみなし、暗い文字と明るい反射の影響を抑える。
+        const rank = Math.max(1, Math.ceil(samples * .22));
+        let bin = 31;
+        let seen = histogram[bin];
+        while (seen < rank && bin > 0) seen += histogram[--bin];
+        let sum = 0;
+        let neutralSamples = 0;
+        let cast = 0;
+        for (let y = top; y < bottom; y += 4) {
+          for (let x = left; x < right; x += 4) {
+            const offset = (y * width + x) * 4;
+            const red = data[offset];
+            const green = data[offset + 1];
+            const blue = data[offset + 2];
+            if ((red >> 3) !== bin || red - green > 30 || red - blue > 42 || blue - red > 26) continue;
+            sum += red;
+            cast += Math.max(0, red - (.76 * green + .24 * blue));
+            neutralSamples++;
+          }
+        }
+        const index = row * columns + col;
+        const paper = Math.max(65, neutralSamples ? sum / neutralSamples : bin * 8 + 4);
+        paperGrid[index] = paper;
+        castGrid[index] = neutralSamples ? cast / neutralSamples : 0;
+        lightTotal += paper;
+      }
+    }
+    return lightTotal / count;
+  }
+
+  function processFrame(image) {
+    const { data, width, height: rows } = image;
+    const tile = Math.max(28, Math.round(width / 13));
+    const columns = Math.ceil(width / tile);
+    const bands = Math.ceil(rows / tile);
+    const typicalPaper = estimatePaper(data, width, rows, tile, columns, bands);
+    if (mappedWidth !== width) {
+      columnIndex = new Uint16Array(width);
+      columnMix = new Float32Array(width);
+      for (let x = 0; x < width; x++) {
+        const position = Math.min(columns - 1, Math.max(0, (x + .5) / tile - .5));
+        columnIndex[x] = Math.floor(position);
+        columnMix[x] = position - columnIndex[x];
+      }
+      mappedWidth = width;
+    }
+
+    const pixels = littleEndian ? new Uint32Array(data.buffer, data.byteOffset, data.length / 4) : null;
+    const removal = settings.removal / 100;
+    const shadow = settings.shadows / 100;
+    const basePaper = typicalPaper * (1 - shadow);
+
+    for (let y = 0; y < rows; y++) {
+      const position = Math.min(bands - 1, Math.max(0, (y + .5) / tile - .5));
+      const row = Math.floor(position);
+      const mixY = position - row;
+      const upper = row * columns;
+      const lower = Math.min(bands - 1, row + 1) * columns;
+      for (let x = 0; x < width; x++) {
+        const col = columnIndex[x];
+        const next = Math.min(columns - 1, col + 1);
+        const mixX = columnMix[x];
+        const index = y * width + x;
+        const offset = index * 4;
+        const red = data[offset];
+        const green = data[offset + 1];
+        const blue = data[offset + 2];
+        const upperPaper = paperGrid[upper + col] * (1 - mixX) + paperGrid[upper + next] * mixX;
+        const lowerPaper = paperGrid[lower + col] * (1 - mixX) + paperGrid[lower + next] * mixX;
+        const localPaper = upperPaper * (1 - mixY) + lowerPaper * mixY;
+        const upperCast = castGrid[upper + col] * (1 - mixX) + castGrid[upper + next] * mixX;
+        const lowerCast = castGrid[lower + col] * (1 - mixX) + castGrid[lower + next] * mixX;
+        const cast = upperCast * (1 - mixY) + lowerCast * mixY;
+        const greenBlue = .76 * green + .24 * blue;
+        const excess = red - greenBlue - cast * (red / localPaper);
+        // ピンクでは青が高く、橙では緑が高い。青紫や黄緑は重みを下げる。
+        const hueWeight = Math.min(1, Math.max(0, 1 - Math.max(0, blue - red - 12, green - red - 4) / 30));
+        const score = Math.min(255, Math.max(0, Math.round(excess * (1 + 42 / (red + 40)))));
+        const confidence = inkConfidence[score] * hueWeight * removal;
+        const luminance = .93 * red + .07 * greenBlue;
+        const paper = basePaper + localPaper * shadow;
+        const normalized = luminance / paper;
+        const cleaned = normalized + Math.max(0, 1 - normalized) * confidence;
+        const color = tone[Math.min(1024, Math.round(cleaned * 1024))];
+        if (pixels) {
+          pixels[index] = color;
+        } else {
+          data[offset] = color & 255;
+          data[offset + 1] = (color >>> 8) & 255;
+          data[offset + 2] = (color >>> 16) & 255;
+        }
       }
     }
   }
@@ -315,15 +439,15 @@
     if (view.width !== width) view.width = width;
     if (view.height !== canvasHeight) view.height = canvasHeight;
 
-    const cropWidth = boxWidth / fit / Number(zoom.value);
-    const cropHeight = boxHeight / fit / Number(zoom.value);
+    const cropWidth = boxWidth / fit;
+    const cropHeight = boxHeight / fit;
     context.drawImage(source, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2,
       cropWidth, cropHeight, 0, 0, width, canvasHeight);
     if (effect && !(answerWindow && Number(height.value) === 100)) {
       const boundary = answerWindow ? Math.round(canvasHeight * windowBoundary() / boxHeight) : 0;
       if (boundary < canvasHeight) {
         const image = context.getImageData(0, boundary, width, canvasHeight - boundary);
-        applyRedFilter(image);
+        processFrame(image);
         context.putImageData(image, 0, boundary);
       }
     }
@@ -342,8 +466,8 @@
         lastVideoTime = video.currentTime;
         if (!frozen && effect) {
           renderCost = renderCost * .88 + (performance.now() - began) * .12;
-          if (renderCost > 24 && maxPixels > 300000) {
-            maxPixels = Math.max(300000, Math.round(maxPixels * .78));
+          if (renderCost > 19 && maxPixels > 240000) {
+            maxPixels = Math.max(240000, Math.round(maxPixels * .8));
             renderCost = 0;
           }
         }
@@ -427,7 +551,7 @@
       if (request !== cameraRequest) return;
       torch.hidden = track.getCapabilities?.().torch !== true;
       torch.disabled = false;
-      maxPixels = 850000;
+      maxPixels = 600000;
       renderCost = 0;
       lastDraw = -Infinity;
       lastVideoTime = -1;
@@ -477,7 +601,20 @@
     refresh();
   });
 
-  for (const input of [filterHue, zoom, height]) input.addEventListener('input', refresh);
+  height.addEventListener('input', refresh);
+  for (const input of settingsInputs) {
+    input.addEventListener('input', () => {
+      settings[input.id] = Number(input.value);
+      applySettings();
+      refresh();
+    });
+    input.addEventListener('change', () => applySettings(true));
+  }
+  byId('reset-settings').addEventListener('click', () => {
+    Object.assign(settings, defaults);
+    applySettings(true);
+    refresh();
+  });
 
   torch.addEventListener('click', async () => {
     const currentStream = stream;
@@ -504,6 +641,8 @@
   if (typeof ResizeObserver === 'function') new ResizeObserver(refresh).observe(controls);
   window.addEventListener('resize', refresh);
   window.addEventListener('pagehide', () => stopCamera());
+  loadSettings();
+  applySettings();
   updateControls();
 </script>
 </body>
